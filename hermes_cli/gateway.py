@@ -279,12 +279,15 @@ def _scan_gateway_pids(exclude_pids: set[int], all_profiles: bool = False) -> li
     pids: list[int] = []
     patterns = [
         "hermes_cli.main gateway",
+        "hermes_cli.main gateway run",
         "hermes_cli.main --profile",
         "hermes_cli.main -p",
         "hermes_cli/main.py gateway",
+        "hermes_cli/main.py gateway run",
         "hermes_cli/main.py --profile",
         "hermes_cli/main.py -p",
         "hermes gateway",
+        "hermes gateway run",
         "gateway/run.py",
     ]
     current_home = str(get_hermes_home().resolve())

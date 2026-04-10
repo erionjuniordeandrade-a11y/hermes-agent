@@ -963,14 +963,14 @@ def load_gateway_config() -> GatewayConfig:
                     os.environ["WHATSAPP_FREE_RESPONSE_CHATS"] = str(frc)
                 if "dm_policy" in whatsapp_cfg and not os.getenv("WHATSAPP_DM_POLICY"):
                     os.environ["WHATSAPP_DM_POLICY"] = str(whatsapp_cfg["dm_policy"]).lower()
-                af = whatsapp_cfg.get("allow_from")
+                af = whatsapp_cfg.get("allow_from") or whatsapp_cfg.get("allowFrom")
                 if af is not None and not os.getenv("WHATSAPP_ALLOWED_USERS"):
                     if isinstance(af, list):
                         af = ",".join(str(v) for v in af)
                     os.environ["WHATSAPP_ALLOWED_USERS"] = str(af)
                 if "group_policy" in whatsapp_cfg and not os.getenv("WHATSAPP_GROUP_POLICY"):
                     os.environ["WHATSAPP_GROUP_POLICY"] = str(whatsapp_cfg["group_policy"]).lower()
-                gaf = whatsapp_cfg.get("group_allow_from")
+                gaf = whatsapp_cfg.get("group_allow_from") or whatsapp_cfg.get("groupAllowFrom")
                 if gaf is not None and not os.getenv("WHATSAPP_GROUP_ALLOWED_USERS"):
                     if isinstance(gaf, list):
                         gaf = ",".join(str(v) for v in gaf)
