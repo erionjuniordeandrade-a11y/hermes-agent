@@ -35,11 +35,11 @@ class TestDoctorPlatformHints:
 
 class TestProviderEnvDetection:
     def test_detects_openai_api_key(self):
-        content = "OPENAI_BASE_URL=http://localhost:1234/v1\nOPENAI_API_KEY=***"
+        content = "OPENAI_BASE_URL=http://localhost:1234/v1\\nOPENAI_API_KEY=***"
         assert _has_provider_env_config(content)
 
     def test_detects_custom_endpoint_without_openrouter_key(self):
-        content = "OPENAI_BASE_URL=http://localhost:8080/v1\n"
+        content = "OPENAI_BASE_URL=http://localhost:8080/v1\\n"
         assert _has_provider_env_config(content)
 
     def test_detects_kimi_cn_api_key(self):
@@ -166,6 +166,20 @@ class TestDoctorToolAvailabilityOverrides:
         monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
 
         assert doctor._doctor_tool_availability_detail("kanban") == "(runtime-gated; loaded only for dispatcher-spawned workers)"
+
+
+def test_tool_unavailable_detail_prefers_gateway_not_running_for_messaging(monkeypatch):
+    monkeypatch.setattr("gateway.status.is_gateway_running", lambda: False)
+
+    detail = doctor._tool_unavailable_detail({"name": "messaging", "env_vars": [], "tools": ["send_message"]})
+
+    assert detail == "(gateway not running)"
+
+
+def test_tool_unavailable_detail_keeps_missing_env_vars():
+    detail = doctor._tool_unavailable_detail({"name": "web", "env_vars": ["EXA_API_KEY"], "tools": ["web_search"]})
+
+    assert detail == "(missing EXA_API_KEY)"
 
 
 class TestHonchoDoctorConfigDetection:

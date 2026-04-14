@@ -152,6 +152,25 @@ def _apply_doctor_tool_availability_overrides(available: list[str], unavailable:
     return updated_available, updated_unavailable
 
 
+def _tool_unavailable_detail(item: dict) -> str:
+    """Return a human-meaningful doctor detail string for unavailable toolsets."""
+    env_vars = item.get("missing_vars") or item.get("env_vars") or []
+    if env_vars:
+        vars_str = ", ".join(env_vars)
+        return f"(missing {vars_str})"
+
+    if item.get("name") == "messaging":
+        try:
+            from gateway.status import is_gateway_running
+
+            if not is_gateway_running():
+                return "(gateway not running)"
+        except Exception:
+            pass
+
+    return "(system dependency not met)"
+
+
 def check_ok(text: str, detail: str = ""):
     print(f"  {color('✓', Colors.GREEN)} {text}" + (f" {color(detail, Colors.DIM)}" if detail else ""))
 
@@ -1325,12 +1344,7 @@ def run_doctor(args):
             check_ok(info.get("name", tid), _doctor_tool_availability_detail(tid))
         
         for item in unavailable:
-            env_vars = item.get("missing_vars") or item.get("env_vars") or []
-            if env_vars:
-                vars_str = ", ".join(env_vars)
-                check_warn(item["name"], f"(missing {vars_str})")
-            else:
-                check_warn(item["name"], "(system dependency not met)")
+            check_warn(item["name"], _tool_unavailable_detail(item))
 
         # Count disabled tools with API key requirements
         api_disabled = [u for u in unavailable if (u.get("missing_vars") or u.get("env_vars"))]
