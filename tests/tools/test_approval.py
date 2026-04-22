@@ -614,7 +614,7 @@ class TestGatewayProtection:
         cmd = "kill 1605 && cd ~/.hermes/hermes-agent && source venv/bin/activate && python -m hermes_cli.main gateway run --replace &disown; echo done"
         dangerous, key, desc = detect_dangerous_command(cmd)
         assert dangerous is True
-        assert "systemctl" in desc
+        assert "hermes gateway restart" in desc
 
     def test_gateway_run_with_ampersand_detected(self):
         cmd = "python -m hermes_cli.main gateway run --replace &"
@@ -642,7 +642,13 @@ class TestGatewayProtection:
         cmd = "systemctl --user restart hermes-gateway"
         dangerous, key, desc = detect_dangerous_command(cmd)
         assert dangerous is True
-        assert "stop/restart" in desc
+        assert desc == "raw systemctl stop/restart of hermes-gateway (prefer 'hermes gateway restart')"
+
+    def test_systemctl_restart_unrelated_service_still_uses_generic_guard(self):
+        cmd = "systemctl --user restart nginx"
+        dangerous, key, desc = detect_dangerous_command(cmd)
+        assert dangerous is True
+        assert desc == "stop/restart system service"
 
     def test_pkill_hermes_detected(self):
         """pkill targeting hermes/gateway processes must be caught."""
