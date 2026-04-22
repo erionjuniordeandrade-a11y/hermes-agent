@@ -468,6 +468,29 @@ def remove_pid_file() -> None:
         pass
 
 
+def _cleanup_invalid_pid_path(expected_pid: int | None = None) -> None:
+    """Remove a stale/invalid PID file only if it still matches the stale PID.
+
+    This is stricter than ``remove_pid_file()``: it is used by status checks
+    after we have already proven the recorded PID is invalid (missing, replaced,
+    stopped, or zombie). We still avoid clobbering a new gateway record written
+    concurrently by verifying the file contents before unlinking.
+    """
+    try:
+        path = _get_pid_path()
+        record = _read_json_file(path)
+        if expected_pid is not None and record is not None:
+            try:
+                file_pid = int(record["pid"])
+            except (KeyError, TypeError, ValueError):
+                file_pid = None
+            if file_pid is not None and file_pid != expected_pid:
+                return
+        path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 def acquire_scoped_lock(scope: str, identity: str, metadata: Optional[dict[str, Any]] = None) -> tuple[bool, Optional[dict[str, Any]]]:
     """Acquire a machine-local lock keyed by scope + identity.
 
@@ -529,7 +552,7 @@ def acquire_scoped_lock(scope: str, identity: str, metadata: Optional[dict[str, 
                             for _line in _proc_status.read_text().splitlines():
                                 if _line.startswith("State:"):
                                     _state = _line.split()[1]
-                                    if _state in ("T", "t"):  # stopped or tracing stop
+                                    if _state in ("T", "t", "Z", "z"):  # stopped, tracing stop, or zombie
                                         stale = True
                                     break
                     except (OSError, PermissionError):
@@ -846,6 +869,21 @@ def get_running_pid(
         recorded_start = record.get("start_time")
         current_start = _get_process_start_time(pid)
         if recorded_start is not None and current_start is not None and current_start != recorded_start:
+            continue
+
+        is_stopped_or_zombie = False
+        try:
+            proc_status = Path(f"/proc/{pid}/status")
+            if proc_status.exists():
+                for line in proc_status.read_text().splitlines():
+                    if line.startswith("State:"):
+                        state = line.split()[1]
+                        if state in ("T", "t", "Z", "z"):
+                            is_stopped_or_zombie = True
+                        break
+        except (OSError, PermissionError):
+            pass
+        if is_stopped_or_zombie:
             continue
 
         if _looks_like_gateway_process(pid) or _record_looks_like_gateway(record):

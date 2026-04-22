@@ -244,6 +244,38 @@ class TestGatewayPidState:
         finally:
             status.release_gateway_runtime_lock()
 
+    def test_get_running_pid_rejects_zombie_gateway_pid(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        pid_path = tmp_path / "gateway.pid"
+        pid_path.write_text(json.dumps({
+            "pid": 43210,
+            "kind": "hermes-gateway",
+            "argv": ["python", "-m", "hermes_cli.main", "gateway", "run"],
+            "start_time": 123,
+        }))
+
+        original_exists = status.Path.exists
+        original_read_text = status.Path.read_text
+
+        def fake_exists(path_obj):
+            if str(path_obj) == "/proc/43210/status":
+                return True
+            return original_exists(path_obj)
+
+        def fake_read_text(path_obj, *args, **kwargs):
+            if str(path_obj) == "/proc/43210/status":
+                return "Name:\tpython\nState:\tZ (zombie)\n"
+            return original_read_text(path_obj, *args, **kwargs)
+
+        monkeypatch.setattr(status.os, "kill", lambda pid, sig: None)
+        monkeypatch.setattr(status, "_get_process_start_time", lambda pid: 123)
+        monkeypatch.setattr(status, "_looks_like_gateway_process", lambda pid: True)
+        monkeypatch.setattr(status.Path, "exists", fake_exists)
+        monkeypatch.setattr(status.Path, "read_text", fake_read_text)
+
+        assert status.get_running_pid() is None
+        assert not pid_path.exists()
+
 
 class TestGatewayRuntimeStatus:
     def test_write_json_file_uses_atomic_json_write(self, tmp_path, monkeypatch):
@@ -432,6 +464,41 @@ class TestScopedLocks:
             raise ProcessLookupError
 
         monkeypatch.setattr(status.os, "kill", fake_kill)
+
+        acquired, existing = status.acquire_scoped_lock("telegram-bot-token", "secret", metadata={"platform": "telegram"})
+
+        assert acquired is True
+        payload = json.loads(lock_path.read_text())
+        assert payload["pid"] == os.getpid()
+        assert payload["metadata"]["platform"] == "telegram"
+
+    def test_acquire_scoped_lock_replaces_zombie_record(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HERMES_GATEWAY_LOCK_DIR", str(tmp_path / "locks"))
+        lock_path = tmp_path / "locks" / "telegram-bot-token-2bb80d537b1da3e3.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path.write_text(json.dumps({
+            "pid": 43210,
+            "start_time": 123,
+            "kind": "hermes-gateway",
+        }))
+
+        original_exists = status.Path.exists
+        original_read_text = status.Path.read_text
+
+        def fake_exists(path_obj):
+            if str(path_obj) == "/proc/43210/status":
+                return True
+            return original_exists(path_obj)
+
+        def fake_read_text(path_obj, *args, **kwargs):
+            if str(path_obj) == "/proc/43210/status":
+                return "Name:\tpython\nState:\tZ (zombie)\n"
+            return original_read_text(path_obj, *args, **kwargs)
+
+        monkeypatch.setattr(status.os, "kill", lambda pid, sig: None)
+        monkeypatch.setattr(status, "_get_process_start_time", lambda pid: 123)
+        monkeypatch.setattr(status.Path, "exists", fake_exists)
+        monkeypatch.setattr(status.Path, "read_text", fake_read_text)
 
         acquired, existing = status.acquire_scoped_lock("telegram-bot-token", "secret", metadata={"platform": "telegram"})
 
