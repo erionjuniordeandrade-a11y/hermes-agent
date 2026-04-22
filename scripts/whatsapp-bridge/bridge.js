@@ -23,7 +23,7 @@ import express from 'express';
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
 import path from 'path';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync } from 'fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync, appendFileSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { execSync } from 'child_process';
 import { tmpdir } from 'os';
@@ -48,6 +48,7 @@ const SESSION_DIR = getArg('session', path.join(process.env.HOME || '~', '.herme
 const IMAGE_CACHE_DIR = path.join(process.env.HOME || '~', '.hermes', 'image_cache');
 const DOCUMENT_CACHE_DIR = path.join(process.env.HOME || '~', '.hermes', 'document_cache');
 const AUDIO_CACHE_DIR = path.join(process.env.HOME || '~', '.hermes', 'audio_cache');
+const WHATSAPP_LOG_DIR = path.join(process.env.HOME || '~', 'clawd', 'data', 'whatsapp-log');
 const PAIR_ONLY = args.includes('--pair-only');
 const WHATSAPP_MODE = getArg('mode', process.env.WHATSAPP_MODE || 'self-chat'); // "bot" or "self-chat"
 const ALLOWED_USERS = parseAllowedUsers(process.env.WHATSAPP_ALLOWED_USERS || '');
@@ -159,6 +160,42 @@ const MAX_RECENT_IDS = 50;
 
 let sock = null;
 let connectionState = 'disconnected';
+
+function formatLogStamp(ts) {
+  const numeric = Number(ts || 0);
+  const date = numeric ? new Date((numeric > 1e12 ? numeric : numeric * 1000)) : new Date();
+  const fmt = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(date);
+  const parts = Object.fromEntries(fmt.map((p) => [p.type, p.value]));
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}`,
+  };
+}
+
+function appendInboundLog({ timestamp, senderId, senderName, chatId, isGroup, body, hasMedia, mediaType }) {
+  try {
+    mkdirSync(WHATSAPP_LOG_DIR, { recursive: true });
+    const stamp = formatLogStamp(timestamp);
+    const filePath = path.join(WHATSAPP_LOG_DIR, `${stamp.date}.md`);
+    const sender = String(senderId || '').replace(/@.*/, '');
+    const chat = String(chatId || '').replace(/@.*/, '');
+    const pieces = [];
+    if (senderName && senderName !== sender) pieces.push(senderName);
+    pieces.push(`+${sender}`);
+    if (isGroup) pieces.push(`group:${chat}`);
+    const prefix = pieces.join(' | ');
+    const normalizedBody = body && String(body).trim()
+      ? String(body).replace(/\s+/g, ' ').trim()
+      : (hasMedia ? `[${mediaType || 'media'}]` : '[empty]');
+    appendFileSync(filePath, `${stamp.time} | ${prefix} | ${normalizedBody}\n`, 'utf8');
+  } catch (err) {
+    console.error('[bridge] Failed to append WhatsApp log:', err.message);
+  }
+}
 
 async function startSocket() {
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
@@ -387,6 +424,17 @@ async function startSocket() {
         }
         continue;
       }
+
+      appendInboundLog({
+        timestamp: msg.messageTimestamp,
+        senderId,
+        senderName: msg.pushName || senderNumber,
+        chatId,
+        isGroup,
+        body,
+        hasMedia,
+        mediaType,
+      });
 
       // Skip empty messages
       if (!body && !hasMedia) {
