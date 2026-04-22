@@ -11,7 +11,7 @@ import shutil
 import importlib.util
 from pathlib import Path
 
-from hermes_cli.config import get_project_root, get_hermes_home, get_env_path
+from hermes_cli.config import get_project_root, get_hermes_home, get_env_path, load_config
 from hermes_cli.env_loader import load_hermes_dotenv
 from hermes_constants import display_hermes_home
 
@@ -78,6 +78,51 @@ def _safe_which(cmd: str) -> str | None:
         return shutil.which(cmd)
     except Exception:
         return None
+
+
+def _get_configured_toolset_names() -> set[str]:
+    """Return toolset names explicitly configured for this Hermes install.
+
+    Doctor should only count missing API keys for toolsets the user actually
+    enabled. Optional toolsets like RL may be installed but intentionally off.
+    """
+    try:
+        config = load_config() or {}
+    except Exception:
+        return set()
+
+    configured: set[str] = set()
+    raw_root = config.get("toolsets")
+    if isinstance(raw_root, list):
+        configured.update(str(item).strip() for item in raw_root if str(item).strip())
+
+    raw_platforms = config.get("platform_toolsets")
+    if isinstance(raw_platforms, dict):
+        for value in raw_platforms.values():
+            if isinstance(value, list):
+                configured.update(str(item).strip() for item in value if str(item).strip())
+
+    return configured
+
+
+def _toolset_is_configured(toolset_name: str, configured_toolsets: set[str]) -> bool:
+    if not toolset_name:
+        return False
+    if toolset_name in configured_toolsets:
+        return True
+    # Plugin platform bundles like "hermes-discord" may expose additional
+    # toolsets indirectly, but doctor issue counting only needs to avoid false
+    # positives for clearly-disabled optional toolsets.
+    return False
+
+
+def _doctor_api_issue_candidates(unavailable: list[dict], configured_toolsets: set[str]) -> list[dict]:
+    """Return unavailable toolsets that should count as actionable API-key issues."""
+    return [
+        item for item in unavailable
+        if (item.get("missing_vars") or item.get("env_vars"))
+        and _toolset_is_configured(str(item.get("name", "")), configured_toolsets)
+    ]
 
 
 def _termux_browser_setup_steps(node_installed: bool) -> list[str]:
@@ -180,8 +225,8 @@ def check_warn(text: str, detail: str = ""):
 def check_fail(text: str, detail: str = ""):
     print(f"  {color('✗', Colors.RED)} {text}" + (f" {color(detail, Colors.DIM)}" if detail else ""))
 
-def check_info(text: str):
-    print(f"    {color('→', Colors.CYAN)} {text}")
+def check_info(text: str, detail: str = ""):
+    print(f"    {color('→', Colors.CYAN)} {text}" + (f" {color(detail, Colors.DIM)}" if detail else ""))
 
 
 def _check_gateway_service_linger(issues: list[str]) -> None:
@@ -1343,13 +1388,18 @@ def run_doctor(args):
             info = TOOLSET_REQUIREMENTS.get(tid, {})
             check_ok(info.get("name", tid), _doctor_tool_availability_detail(tid))
         
+        configured_toolsets = _get_configured_toolset_names()
         for item in unavailable:
-            check_warn(item["name"], _tool_unavailable_detail(item))
+            detail = _tool_unavailable_detail(item)
+            if _toolset_is_configured(str(item.get("name", "")), configured_toolsets):
+                check_warn(item["name"], detail)
+            else:
+                check_info(f"{item['name']} (disabled)", detail)
 
-        # Count disabled tools with API key requirements
-        api_disabled = [u for u in unavailable if (u.get("missing_vars") or u.get("env_vars"))]
+        # Count only configured toolsets with API key requirements as actionable issues.
+        api_disabled = _doctor_api_issue_candidates(unavailable, configured_toolsets)
         if api_disabled:
-            issues.append("Run 'hermes setup' to configure missing API keys for full tool access")
+            issues.append("Run 'hermes setup' to configure missing API keys for enabled toolsets")
     except Exception as e:
         check_warn("Could not check tool availability", f"({e})")
     
