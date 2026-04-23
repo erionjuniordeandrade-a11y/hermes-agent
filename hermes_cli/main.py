@@ -9677,6 +9677,22 @@ Examples:
         "name", nargs="?", help="Specific skill to audit (default: all)"
     )
 
+    skills_doctor = skills_subparsers.add_parser(
+        "doctor",
+        help="Audit skill routing, triggers, examples, and local file references",
+    )
+    skills_doctor.add_argument(
+        "name",
+        nargs="?",
+        help="Specific skill to check (default: managed skills with explicit routing metadata)",
+    )
+    skills_doctor.add_argument(
+        "--all",
+        action="store_true",
+        help="Include bundled skills, not just custom/local ones",
+    )
+    skills_doctor.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+
     skills_uninstall = skills_subparsers.add_parser(
         "uninstall", help="Remove a hub-installed skill"
     )

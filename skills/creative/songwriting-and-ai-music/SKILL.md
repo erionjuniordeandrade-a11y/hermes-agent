@@ -10,6 +10,13 @@ triggers:
   - parody song
   - adapting a song
   - AI music generation
+routing_examples:
+  - intent: write song lyrics for an emotional indie ballad
+    expected_skill: songwriting-and-ai-music
+  - intent: make a Suno prompt for a synthwave track
+    expected_skill: songwriting-and-ai-music
+  - intent: adapt this famous song into a parody about residency life
+    expected_skill: songwriting-and-ai-music
 ---
 
 # Songwriting & AI Music Generation

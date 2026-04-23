@@ -933,6 +933,57 @@ def do_audit(name: Optional[str] = None, console: Optional[Console] = None) -> N
         c.print()
 
 
+def do_doctor(
+    name: Optional[str] = None,
+    *,
+    include_bundled: bool = False,
+    json_output: bool = False,
+    console: Optional[Console] = None,
+) -> int:
+    """Run routing/reachability diagnostics across local skills."""
+    from hermes_cli.skills_doctor import (
+        format_skills_doctor_report,
+        report_as_json,
+        run_skills_doctor,
+    )
+    from hermes_constants import get_skills_dir
+    from tools.skills_sync import _discover_bundled_skills, _get_bundled_dir, _read_manifest
+
+    c = console or _console
+    bundled_names = set(_read_manifest().keys())
+    bundled_names.update(name for name, _path in _discover_bundled_skills(_get_bundled_dir()))
+    report = run_skills_doctor(
+        skills_dirs=[get_skills_dir()],
+        bundled_skill_names=bundled_names,
+        include_bundled=include_bundled,
+        managed_only=not include_bundled,
+    )
+
+    if name:
+        filtered_skills = [skill for skill in report["skills"] if skill["name"] == name]
+        filtered_issues = [issue for issue in report["issues"] if name in str(issue.get("skill", "")).split(", ")]
+        if not filtered_skills:
+            c.print(f"[bold red]Error:[/] skill '{name}' not found in local skill set.\n")
+            return 1
+        report = {
+            "summary": {
+                **report["summary"],
+                "skills_scanned": len(filtered_skills),
+                "issues": len(filtered_issues),
+            },
+            "issues": filtered_issues,
+            "skills": filtered_skills,
+        }
+
+    output = report_as_json(report) if json_output else format_skills_doctor_report(report)
+    if json_output:
+        print(output)
+    else:
+        c.print(output)
+        c.print()
+    return 1 if report["issues"] else 0
+
+
 def do_uninstall(name: str, console: Optional[Console] = None,
                  skip_confirm: bool = False,
                  invalidate_cache: bool = True) -> None:
@@ -1338,6 +1389,12 @@ def skills_command(args) -> None:
         do_update(name=getattr(args, "name", None))
     elif action == "audit":
         do_audit(name=getattr(args, "name", None))
+    elif action == "doctor":
+        do_doctor(
+            name=getattr(args, "name", None),
+            include_bundled=getattr(args, "all", False),
+            json_output=getattr(args, "json", False),
+        )
     elif action == "uninstall":
         do_uninstall(args.name)
     elif action == "reset":
@@ -1365,7 +1422,7 @@ def skills_command(args) -> None:
             return
         do_tap(tap_action, repo=repo)
     else:
-        _console.print("Usage: hermes skills [browse|search|install|inspect|list|check|update|audit|uninstall|reset|publish|snapshot|tap]\n")
+        _console.print("Usage: hermes skills [browse|search|install|inspect|list|check|update|audit|doctor|uninstall|reset|publish|snapshot|tap]\n")
         _console.print("Run 'hermes skills <command> --help' for details.\n")
 
 
@@ -1505,6 +1562,19 @@ def handle_skills_slash(cmd: str, console: Optional[Console] = None) -> None:
     elif action == "audit":
         name = args[0] if args else None
         do_audit(name=name, console=c)
+
+    elif action == "doctor":
+        name = None
+        json_output = False
+        include_bundled = False
+        for arg in args:
+            if arg == "--json":
+                json_output = True
+            elif arg == "--all":
+                include_bundled = True
+            elif not arg.startswith("--") and name is None:
+                name = arg
+        do_doctor(name=name, include_bundled=include_bundled, json_output=json_output, console=c)
 
     elif action == "uninstall":
         if not args:

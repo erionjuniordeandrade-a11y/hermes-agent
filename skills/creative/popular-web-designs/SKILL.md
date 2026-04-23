@@ -15,6 +15,13 @@ triggers:
   - landing page
   - dashboard design
   - website styled like
+routing_examples:
+  - intent: build me a landing page that looks like Stripe
+    expected_skill: popular-web-designs
+  - intent: design a dashboard with a Linear-style UI
+    expected_skill: popular-web-designs
+  - intent: make this website feel like Vercel
+    expected_skill: popular-web-designs
 ---
 
 # Popular Web Designs

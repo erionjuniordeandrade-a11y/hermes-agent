@@ -340,6 +340,63 @@ def _build_apikey_providers_list() -> list:
         pass
     return _static
 
+def _run_skill_reliability_checks(issues: list[str]) -> None:
+    """Run the lightweight skill routing/reachability audit."""
+    print()
+    print(color("◆ Skill Reliability", Colors.CYAN, Colors.BOLD))
+    try:
+        from hermes_cli.skills_doctor import run_skills_doctor
+        from hermes_constants import get_skills_dir
+        from tools.skills_sync import _discover_bundled_skills, _get_bundled_dir, _read_manifest
+
+        bundled_names = set(_read_manifest().keys())
+        bundled_names.update(name for name, _path in _discover_bundled_skills(_get_bundled_dir()))
+        report = run_skills_doctor(
+            skills_dirs=[get_skills_dir()],
+            bundled_skill_names=bundled_names,
+            include_bundled=False,
+            managed_only=True,
+        )
+        summary = report.get("summary") or {}
+        scanned = int(summary.get("skills_scanned", 0))
+        example_total = int(summary.get("routing_examples_total", 0))
+        example_failed = int(summary.get("routing_examples_failed", 0))
+        missing_scripts = int(summary.get("missing_script_refs", 0))
+
+        if scanned:
+            check_ok(f"Managed skills audited ({scanned})")
+        else:
+            check_ok("No managed skills to audit")
+
+        if example_total:
+            if example_failed:
+                check_warn("Routing examples failing", f"({example_failed}/{example_total})")
+                issues.append("Run 'hermes skills doctor --json' and fix failing routing examples")
+            else:
+                check_ok("Routing examples", f"({example_total} passing)")
+        else:
+            check_info("Routing examples", "(none declared yet)")
+
+        if missing_scripts:
+            check_fail("Missing skill file/script references", f"({missing_scripts})")
+            issues.append("Run 'hermes skills doctor' and fix missing skill script/file references")
+
+        overlap_issues = [item for item in report.get("issues", []) if item.get("code") == "trigger_overlap"]
+        if overlap_issues:
+            check_fail("Trigger overlap detected", f"({len(overlap_issues)} conflict(s))")
+            issues.append("Run 'hermes skills doctor' and resolve overlapping skill triggers")
+        else:
+            check_ok("No exact trigger overlaps detected")
+
+        missing_trigger_issues = [item for item in report.get("issues", []) if item.get("code") == "missing_trigger"]
+        if missing_trigger_issues:
+            check_warn("Managed skills missing explicit triggers", f"({len(missing_trigger_issues)})")
+            issues.append("Run 'hermes skills doctor --all' and add explicit trigger phrases to managed skills")
+        elif scanned:
+            check_ok("Managed skills declare explicit triggers")
+    except Exception as e:
+        check_warn("Skill routing audit unavailable", f"({e})")
+
 
 def run_doctor(args):
     """Run diagnostic checks."""
@@ -1448,6 +1505,8 @@ def run_doctor(args):
         check_ok("GitHub authenticated via gh CLI", "(full API access — no GITHUB_TOKEN needed)")
     else:
         check_warn("No GITHUB_TOKEN", f"(60 req/hr rate limit — set in {_DHH}/.env for better rates)")
+
+    _run_skill_reliability_checks(issues)
 
     # =========================================================================
     # Memory Provider (only check the active provider, if any)
