@@ -169,6 +169,10 @@ def _record_looks_like_gateway(record: dict[str, Any]) -> bool:
         "hermes_cli.main gateway run",
         "hermes_cli/main.py gateway run",
         "hermes gateway run",
+        "hermes_cli.main gateway",
+        "hermes_cli/main.py gateway",
+        "hermes gateway",
+        "hermes-gateway",
         "gateway/run.py",
     )
     return any(pattern in cmdline for pattern in patterns)
@@ -462,29 +466,6 @@ def remove_pid_file() -> None:
                 file_pid = None
             if file_pid is not None and file_pid != os.getpid():
                 # PID file belongs to a different process — leave it alone.
-                return
-        path.unlink(missing_ok=True)
-    except Exception:
-        pass
-
-
-def _cleanup_invalid_pid_path(expected_pid: int | None = None) -> None:
-    """Remove a stale/invalid PID file only if it still matches the stale PID.
-
-    This is stricter than ``remove_pid_file()``: it is used by status checks
-    after we have already proven the recorded PID is invalid (missing, replaced,
-    stopped, or zombie). We still avoid clobbering a new gateway record written
-    concurrently by verifying the file contents before unlinking.
-    """
-    try:
-        path = _get_pid_path()
-        record = _read_json_file(path)
-        if expected_pid is not None and record is not None:
-            try:
-                file_pid = int(record["pid"])
-            except (KeyError, TypeError, ValueError):
-                file_pid = None
-            if file_pid is not None and file_pid != expected_pid:
                 return
         path.unlink(missing_ok=True)
     except Exception:
