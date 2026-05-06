@@ -28,6 +28,7 @@ import { randomBytes } from 'crypto';
 import { execSync } from 'child_process';
 import { tmpdir } from 'os';
 import qrcode from 'qrcode-terminal';
+import QRCode from 'qrcode';
 import { matchesAllowedUser, parseAllowedUsers } from './allowlist.js';
 
 // Parse CLI args
@@ -49,6 +50,10 @@ const IMAGE_CACHE_DIR = path.join(process.env.HOME || '~', '.hermes', 'image_cac
 const DOCUMENT_CACHE_DIR = path.join(process.env.HOME || '~', '.hermes', 'document_cache');
 const AUDIO_CACHE_DIR = path.join(process.env.HOME || '~', '.hermes', 'audio_cache');
 const WHATSAPP_LOG_DIR = path.join(process.env.HOME || '~', 'clawd', 'data', 'whatsapp-log');
+const QR_ARTIFACT_DIR = path.join(process.env.HOME || '~', 'clawd', 'data', 'cron-output');
+const QR_TEXT_PATH = path.join(QR_ARTIFACT_DIR, 'hermes-whatsapp-qr.txt');
+const QR_SVG_PATH = path.join(QR_ARTIFACT_DIR, 'hermes-whatsapp-qr.svg');
+const QR_META_PATH = path.join(QR_ARTIFACT_DIR, 'hermes-whatsapp-qr.json');
 const PAIR_ONLY = args.includes('--pair-only');
 const WHATSAPP_MODE = getArg('mode', process.env.WHATSAPP_MODE || 'self-chat'); // "bot" or "self-chat"
 const ALLOWED_USERS = parseAllowedUsers(process.env.WHATSAPP_ALLOWED_USERS || '');
@@ -131,6 +136,10 @@ function getContextInfo(messageContent) {
 }
 
 mkdirSync(SESSION_DIR, { recursive: true });
+mkdirSync(QR_ARTIFACT_DIR, { recursive: true });
+
+let latestQr = null;
+let latestQrGeneratedAt = null;
 
 // Build LID → phone reverse map from session files (lid-mapping-{phone}.json)
 function buildLidMap() {
@@ -197,6 +206,31 @@ function appendInboundLog({ timestamp, senderId, senderName, chatId, isGroup, bo
   }
 }
 
+async function persistQrArtifacts(qr) {
+  latestQr = qr;
+  latestQrGeneratedAt = new Date().toISOString();
+  try {
+    let ascii = '';
+    qrcode.generate(qr, { small: true }, (out) => {
+      ascii = out;
+    });
+    writeFileSync(QR_TEXT_PATH, ascii || '', 'utf8');
+    const svg = await QRCode.toString(qr, { type: 'svg', margin: 1, width: 512 });
+    writeFileSync(QR_SVG_PATH, svg, 'utf8');
+    writeFileSync(QR_META_PATH, JSON.stringify({ generatedAt: latestQrGeneratedAt, svgPath: QR_SVG_PATH, textPath: QR_TEXT_PATH }, null, 2), 'utf8');
+  } catch (err) {
+    console.error('[bridge] Failed to persist WhatsApp QR artifacts:', err.message);
+  }
+}
+
+function clearQrArtifacts() {
+  latestQr = null;
+  latestQrGeneratedAt = null;
+  for (const p of [QR_TEXT_PATH, QR_SVG_PATH, QR_META_PATH]) {
+    try { if (existsSync(p)) unlinkSync(p); } catch {}
+  }
+}
+
 async function startSocket() {
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
   const { version } = await fetchLatestBaileysVersion();
@@ -224,8 +258,10 @@ async function startSocket() {
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
+      persistQrArtifacts(qr).catch((err) => console.error('[bridge] QR persist failed:', err.message));
       console.log('\n📱 Scan this QR code with WhatsApp on your phone:\n');
       qrcode.generate(qr, { small: true });
+      console.log(`\nSaved QR artifacts:\n- ${QR_TEXT_PATH}\n- ${QR_SVG_PATH}\n`);
       console.log('\nWaiting for scan...\n');
     }
 
@@ -247,6 +283,7 @@ async function startSocket() {
       }
     } else if (connection === 'open') {
       connectionState = 'connected';
+      clearQrArtifacts();
       console.log('✅ WhatsApp connected!');
       if (PAIR_ONLY) {
         console.log('✅ Pairing complete. Credentials saved.');
@@ -725,6 +762,10 @@ app.get('/health', (req, res) => {
     status: connectionState,
     queueLength: messageQueue.length,
     uptime: process.uptime(),
+    pairingRequired: connectionState !== 'connected' && !!latestQr,
+    qrGeneratedAt: latestQrGeneratedAt,
+    qrSvgPath: existsSync(QR_SVG_PATH) ? QR_SVG_PATH : null,
+    qrTextPath: existsSync(QR_TEXT_PATH) ? QR_TEXT_PATH : null,
   });
 });
 
