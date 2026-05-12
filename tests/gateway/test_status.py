@@ -95,6 +95,28 @@ class TestGatewayPidState:
         finally:
             status.release_gateway_runtime_lock()
 
+    def test_get_running_pid_uses_metadata_when_lock_probe_permission_denied(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        pid_path = tmp_path / "gateway.pid"
+        pid_path.write_text(json.dumps({
+            "pid": 4321,
+            "kind": "hermes-gateway",
+            "argv": ["python", "-m", "hermes_cli.main", "gateway", "run"],
+            "start_time": 123,
+        }))
+
+        def _deny_lock(lock_path=None):
+            raise PermissionError("sandbox denied gateway.lock")
+
+        def _deny_signal(pid, sig):
+            raise PermissionError("sandbox denied kill")
+
+        monkeypatch.setattr(status, "is_gateway_runtime_lock_active", _deny_lock)
+        monkeypatch.setattr(status, "_read_gateway_lock_record", _deny_lock)
+        monkeypatch.setattr(status.os, "kill", _deny_signal)
+
+        assert status.get_running_pid(cleanup_stale=False) == 4321
+
     def test_get_running_pid_accepts_script_style_gateway_cmdline(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         pid_path = tmp_path / "gateway.pid"

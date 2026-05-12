@@ -818,13 +818,25 @@ def get_running_pid(
     """
     resolved_pid_path = pid_path or _get_pid_path()
     resolved_lock_path = _get_gateway_lock_path(resolved_pid_path)
-    lock_active = is_gateway_runtime_lock_active(resolved_lock_path)
-    if not lock_active:
+    try:
+        lock_active: Optional[bool] = is_gateway_runtime_lock_active(resolved_lock_path)
+    except (PermissionError, OSError):
+        # Sandboxed CLIs may be able to read gateway.pid but not open the lock
+        # file in append mode.  Treat liveness as unknown and fall back to the
+        # signed gateway metadata below instead of crashing or deleting state.
+        lock_active = None
+    if lock_active is False:
         _cleanup_invalid_pid_path(resolved_pid_path, cleanup_stale=cleanup_stale)
         return None
 
     primary_record = _read_pid_record(resolved_pid_path)
-    fallback_record = _read_gateway_lock_record(resolved_lock_path)
+    try:
+        fallback_record = _read_gateway_lock_record(resolved_lock_path)
+    except (PermissionError, OSError):
+        # Some sandboxes deny reading the sibling lock file entirely after
+        # already denying the append-mode lock probe above. Keep the PID-file
+        # fallback path working instead of crashing on optional metadata.
+        fallback_record = None
 
     for record in (primary_record, fallback_record):
         pid = _pid_from_record(record)

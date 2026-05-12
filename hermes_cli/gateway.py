@@ -141,7 +141,7 @@ def _get_parent_pid(pid: int) -> int | None:
             text=True,
             timeout=5,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (FileNotFoundError, PermissionError, OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0:
         return None
